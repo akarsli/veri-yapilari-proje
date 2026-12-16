@@ -69,6 +69,28 @@ make clean
 6) Yol ac                        0) Cikis
 ```
 
+### Web arayüzü (isteğe bağlı)
+
+C koduna dokunmayan küçük bir web arayüzü de var. Python 3 (yalnızca standart
+kütüphane) gerekir:
+
+```bash
+make                    # önce programı derleyin
+python3 web/server.py   # sunucuyu başlatır
+```
+
+Ardından tarayıcıda **http://localhost:8000** adresini açın. Durdurmak için
+terminalde `Ctrl+C`. Farklı port için: `PORT=8080 python3 web/server.py`.
+
+Sayfada hat haritası üzerinde rota gösterimi (haritada iki durağa tıklamak
+yeterli), tüm rota modları, Dijkstra / A* karşılaştırması, durak arama, yol
+kapatma ve undo/redo, yoğunluk işlemleri bulunur.
+
+Hesaplamaların hepsini yine `bin/rota` yapar: `web/server.py` her istekte
+programı çalıştırıp menü girdilerini stdin'den verir ve çıktısını sayfaya
+aktarır. Yol kapatma, undo/redo ve yoğunluk gibi durum değiştiren işlemler
+sunucuda saklanır ve her istekte baştan yeniden uygulanır.
+
 ## Ders gereksinimlerinin karşılanması
 
 | Gereksinim | Karşılığı | Dosya |
@@ -119,6 +141,7 @@ Bu sayede algoritmalar hangi hatta olunduğunu bilir, aktarmaları sayabilir ve 
 ├── tests/         test_ds.c (veri yapıları), test_route.c (ağ ve algoritmalar)
 ├── bench/         bench.c (performans ölçümü)
 ├── results/       ölçüm sonuçları (CSV)
+├── web/           server.py + index.html (isteğe bağlı web arayüzü)
 └── docs/          KARMASIKLIK.md
 ```
 
