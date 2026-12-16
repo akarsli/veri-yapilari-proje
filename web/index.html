@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Kent İçi Rota ve Hat Planlayıcı</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; background: #f4f5f7; color: #222; }
+  header { background: #1f2a44; color: #fff; padding: 12px 20px; display: flex; align-items: baseline; gap: 14px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header span { opacity: .7; font-size: 13px; }
+  main { display: grid; grid-template-columns: 360px 1fr; gap: 14px; padding: 14px; height: calc(100vh - 48px); }
+  .panel { overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 14px; margin: 0 0 8px; color: #1f2a44; }
+  .card small { color: #777; font-weight: normal; }
+  label { font-size: 12px; color: #555; display: block; margin-top: 6px; }
+  select, input { width: 100%; padding: 6px 8px; border: 1px solid #ccd; border-radius: 6px; font-size: 13px; background: #fff; }
+  .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  button { flex: 1; padding: 7px 10px; border: 0; border-radius: 6px; background: #2d6cdf; color: #fff;
+           font-size: 13px; cursor: pointer; white-space: nowrap; }
+  button.sec { background: #e8ecf4; color: #1f2a44; }
+  button.warn { background: #d9534f; }
+  button:disabled { opacity: .45; cursor: default; }
+  .right { display: grid; grid-template-rows: 1fr 260px; gap: 14px; min-height: 0; }
+  #map { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); min-height: 0; position: relative; }
+  #map svg { width: 100%; height: 100%; display: block; }
+  #legend { position: absolute; top: 10px; right: 12px; font-size: 12px; background: rgba(255,255,255,.9); padding: 6px 10px; border-radius: 6px; }
+  #legend div { display: flex; align-items: center; gap: 6px; }
+  #legend i { width: 18px; height: 4px; border-radius: 2px; display: inline-block; }
+  #out { background: #111827; color: #d1fae5; border-radius: 10px; padding: 12px 14px; margin: 0;
+         font: 12.5px/1.45 Menlo, monospace; overflow: auto; white-space: pre-wrap; }
+  .stop { cursor: pointer; }
+  .stop:hover circle { stroke-width: 3; }
+  .lbl { font-size: 10px; fill: #333; pointer-events: none; }
+  .hint { font-size: 12px; color: #666; margin-top: 6px; }
+  #closedList { font-size: 12px; color: #b33; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kent İçi Rota ve Hat Planlayıcı</h1>
+  <span>M4 / M5 / M8 · hesaplamalar C programı (bin/rota) tarafından yapılır</span>
+</header>
+<main>
+  <div class="panel">
+    <div class="card">
+      <h2>Rota bul</h2>
+      <label>Nereden</label><select id="from"></select>
+      <label>Nereye</label><select id="to"></select>
+      <label>Mod</label>
+      <select id="mode">
+        <option value="2">En hızlı (Dijkstra + Min-Heap)</option>
+        <option value="3">En az aktarma (0-1 BFS + Queue)</option>
+        <option value="4,1">Dengeli (çok kriterli)</option>
+        <option value="4,2">Kalabalıktan kaçın</option>
+        <option value="4,3">Aktarmadan kaçın</option>
+      </select>
+      <div class="row">
+        <button onclick="route()">Rota hesapla</button>
+        <button class="sec" onclick="compare()">Dijkstra / A* karşılaştır</button>
+      </div>
+      <div class="hint">İpucu: haritada durağa tıklayın — ilk tık “Nereden”, ikinci tık “Nereye”.</div>
+    </div>
+
+    <div class="card">
+      <h2>Durak ara <small>(Hash + Trie)</small></h2>
+      <div class="row" style="margin-top:0">
+        <input id="q" placeholder="ör. koz, kadikoy, u" onkeydown="if(event.key==='Enter')search()">
+        <button style="flex:0 0 70px" onclick="search()">Ara</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Yol kapat / aç <small>(Undo/Redo: Stack)</small></h2>
+      <label>Hat</label><select id="line" onchange="fillSegStops()"></select>
+      <label>Bağlantı</label><select id="seg"></select>
+      <div class="row">
+        <button class="warn" onclick="closeSeg(true)">Kapat</button>
+        <button class="sec" onclick="closeSeg(false)">Aç</button>
+      </div>
+      <div class="row">
+        <button class="sec" id="undo" onclick="act(['8'])">↶ Geri al [0]</button>
+        <button class="sec" id="redo" onclick="act(['9'])">↷ Yinele [0]</button>
+      </div>
+      <div id="closedList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Yoğunluk <small>(Quicksort + kararlı Mergesort)</small></h2>
+      <div class="row" style="margin-top:0">
+        <button class="sec" onclick="act(['10','1'])">En kalabalık 15</button>
+        <button class="sec" onclick="act(['10','3'])">Canlı simülasyon</button>
+      </div>
+      <label>Durak yoğunluğunu ayarla</label>
+      <div class="row" style="margin-top:0">
+        <select id="cstop" style="flex:2"></select>
+        <select id="cval" style="flex:1"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+        <button style="flex:0 0 70px" onclick="act(['10','2',$('cstop').value,$('cval').value])">Ayarla</button>
+      </div>
+      <div class="row">
+        <button class="sec" onclick="act(['10','4'])">Başlangıç değerleri</button>
+        <button class="sec" onclick="resetAll()">Her şeyi sıfırla</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div id="map"><div id="legend"></div></div>
+    <pre id="out">Bir işlem seçin…</pre>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let D, byId = {}, byName = {}, lineColor = {}, pos = {}, pick = 0;
+let highlight = new Set(), closed = new Set(), ends = [];
+
+const key = (line, a, b) => line + "|" + [a, b].sort().join("|");
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  return r.json();
+}
+
+async function init() {
+  D = await api("/api/data");
+  D.stops.forEach(s => { byId[s.id] = s; byName[s.name] = s; });
+  D.lines.forEach(l => lineColor[l.line_id] = l.color);
+  const names = D.stops.map(s => s.name).sort((a, b) => a.localeCompare(b, "tr"));
+  const opts = names.map(n => `<option>${n}</option>`).join("");
+  $("from").innerHTML = $("to").innerHTML = $("cstop").innerHTML = opts;
+  $("from").value = "Kadıköy"; $("to").value = "Ümraniye";
+  $("line").innerHTML = D.lines.map(l => `<option value="${l.line_id}">${l.line_id} — ${l.name}</option>`).join("");
+  fillSegStops();
+  $("legend").innerHTML = D.lines.map(l => `<div><i style="background:${l.color}"></i>${l.line_id} ${l.name}</div>`).join("")
+    + `<div><i style="background:repeating-linear-gradient(90deg,#d00 0 4px,transparent 4px 7px)"></i>Kapalı bağlantı</div>`;
+  draw();
+  window.addEventListener("resize", draw);
+}
+
+function fillSegStops() {
+  const l = $("line").value;
+  $("seg").innerHTML = D.edges.filter(e => e.line_id === l)
+    .map(e => `<option value="${byId[e.from_id].name}|${byId[e.to_id].name}">${byId[e.from_id].name} – ${byId[e.to_id].name}</option>`).join("");
+}
+
+function draw() {
+  const box = $("map"), W = box.clientWidth, H = box.clientHeight, pad = 40;
+  const lats = D.stops.map(s => +s.lat), lons = D.stops.map(s => +s.lon);
+  const [la0, la1, lo0, lo1] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+  const kx = Math.cos(41 * Math.PI / 180);   // boylam düzeltmesi
+  const sc = Math.min((W - 2 * pad - 160) / ((lo1 - lo0) * kx), (H - 2 * pad) / (la1 - la0));
+  D.stops.forEach(s => pos[s.name] = [pad + (s.lon - lo0) * kx * sc, H - pad - (s.lat - la0) * sc]);
+
+  const dim = highlight.size > 0;
+  let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+  // aktarma (yürüme) bağlantıları
+  const tseen = new Set();
+  D.transfers.forEach(t => { tseen.add(byId[t.stop_id].name); });
+  // hat bağlantıları
+  D.edges.forEach(e => {
+    const a = byId[e.from_id].name, b = byId[e.to_id].name, k = key(e.line_id, a, b);
+    const [x1, y1] = pos[a], [x2, y2] = pos[b], on = highlight.has(k), cl = closed.has(k);
+    svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${cl ? "#d00" : lineColor[e.line_id]}"
+      stroke-width="${on ? 9 : 5}" stroke-linecap="round" opacity="${dim && !on ? .2 : 1}"
+      ${cl ? 'stroke-dasharray="6 5"' : ""}/>`;
+  });
+  D.stops.forEach(s => {
+    const [x, y] = pos[s.name];
+    const inRoute = [...highlight].some(k => k.split("|").includes(s.name));
+    const isEnd = ends.includes(s.name);
+    const big = tseen.has(s.name) || isEnd;
+    svg += `<g class="stop" onclick="clickStop('${s.name.replace(/'/g, "\\'")}')">
+      <title>${s.name} — yoğunluk ${s.crowd}/5</title>
+      <circle cx="${x}" cy="${y}" r="${isEnd ? 8 : big ? 6 : 4}" fill="${isEnd ? "#111" : "#fff"}"
+        stroke="#333" stroke-width="1.5" opacity="${dim && !inRoute ? .35 : 1}"/>
+      <text class="lbl" x="${x + 8}" y="${y + 3}" opacity="${dim && !inRoute ? .35 : 1}"
+        font-weight="${isEnd || inRoute ? 600 : 400}">${s.name}</text></g>`;
+  });
+  svg += "</svg>";
+  box.querySelectorAll("svg").forEach(n => n.remove());
+  box.insertAdjacentHTML("afterbegin", svg);
+}
+
+function clickStop(name) {
+  if (pick === 0) { $("from").value = name; pick = 1; }
+  else { $("to").value = name; pick = 0; route(); }
+}
+
+// Program çıktısındaki "[M4] A -> B" + istasyon listesi satırlarından rotayı çıkarır
+function parseRoute(text) {
+  highlight = new Set(); ends = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*\[(M\d+)\]/);
+    if (m && lines[i + 1]) {
+      const st = lines[i + 1].trim().split(", ");
+      for (let j = 0; j + 1 < st.length; j++) highlight.add(key(m[1], st[j], st[j + 1]));
+      if (!ends.length) ends.push(st[0]);
+      ends[1] = st[st.length - 1];
+    }
+  }
+}
+
+function show(res, isRoute) {
+  $("out").textContent = res.error ? "Hata: " + res.error : res.output;
+  if (res.error) return;
+  closed = new Set(res.closed.map(l => {
+    const m = l.match(/^(M\d+) (.+) - (.+)$/); return m ? key(m[1], m[2], m[3]) : "";
+  }));
+  $("closedList").textContent = res.closed.length ? "Kapalı: " + res.closed.join(", ") : "";
+  if (res.stacks.undo !== undefined) {
+    $("undo").textContent = `↶ Geri al [${res.stacks.undo}]`;
+    $("redo").textContent = `↷ Yinele [${res.stacks.redo}]`;
+    $("undo").disabled = !res.stacks.undo; $("redo").disabled = !res.stacks.redo;
+  }
+  if (isRoute) parseRoute(res.output);
+  draw();
+}
+
+async function act(input, isRoute) {
+  $("out").textContent = "Çalışıyor…";
+  show(await api("/api/run", { input }), isRoute);
+}
+
+function route() {
+  const [cmd, sub] = $("mode").value.split(",");
+  act(sub ? [cmd, sub, $("from").value, $("to").value] : [cmd, $("from").value, $("to").value], true);
+}
+function compare() { highlight = new Set(); ends = []; act(["11", $("from").value, $("to").value]); }
+function search() { act(["1", $("q").value]); }
+function closeSeg(close) {
+  const [a, b] = $("seg").value.split("|");
+  act([close ? "5" : "6", $("line").value, a, b]);
+}
+async function resetAll() { highlight = new Set(); ends = []; show(await api("/api/reset", {}), false); }
+
+init().then(() => act(["7"]));
+</script>
+</body>
+</html>
